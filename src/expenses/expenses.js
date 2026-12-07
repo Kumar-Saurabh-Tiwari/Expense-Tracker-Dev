@@ -125,7 +125,9 @@ function getReportItems() {
       expense.reportDate >= start &&
       expense.reportDate < end
     )
-    .sort((left, right) => right.reportDate - left.reportDate || right.id - left.id);
+    .sort((left, right) =>
+      right.reportDate - left.reportDate || String(right.id).localeCompare(String(left.id))
+    );
 }
 
 function isIncomeItem(expense) {

@@ -1,12 +1,10 @@
 {
-  "name": "expense-tracker-auth",
+  "name": "expense-tracker-mongodb",
   "version": "1.0.0",
-  "description": "A simple signup and login app for an expense tracker",
+  "description": "An expense tracker backed by MongoDB and Mongoose",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "db:migrate": "sequelize-cli db:migrate --config database/sequelize-cli.js --migrations-path database/migrations",
-    "db:migrate:undo": "sequelize-cli db:migrate:undo --config database/sequelize-cli.js --migrations-path database/migrations"
+    "start": "node server.js"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
@@ -14,11 +12,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-session": "^1.18.1",
-    "mysql2": "^3.24.6",
-    "sequelize": "^6.37.8",
+    "mongoose": "^8.24.12",
     "winston": "^3.19.0"
-  },
-  "devDependencies": {
-    "sequelize-cli": "^6.6.5"
   }
 }

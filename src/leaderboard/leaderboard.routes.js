@@ -1,7 +1,8 @@
 const express = require('express');
-const { Op } = require('sequelize');
+const mongoose = require('mongoose');
 const { requireLogin } = require('../auth/auth.middleware');
-const { User } = require('../config/sequelize');
+const { User } = require('../models/user');
+const { Expense } = require('../models/expense');
 
 const router = express.Router();
 
@@ -9,30 +10,45 @@ router.use(requireLogin);
 
 router.get('/', async (req, res, next) => {
   try {
-    const user = await User.findByPk(req.session.user.id, {
-      attributes: ['isPremium'],
-      raw: true
-    });
+    const user = await User.findById(req.session.user.id).select('isPremium').lean();
     if (!user) return res.status(401).json({ message: 'Please log in again.' });
     if (!user.isPremium) {
       return res.status(403).json({ message: 'The leaderboard is available to premium members.' });
     }
 
-    const leaders = await User.findAll({
-      attributes: ['name', 'totalExpenses'],
-      where: {
-        totalExpenses: { [Op.gt]: 0 }
+    const leaders = await Expense.aggregate([
+      {
+        $group: {
+          _id: '$userId',
+          totalSpent: { $sum: '$amount' }
+        }
       },
-      order: [['totalExpenses', 'DESC'], ['name', 'ASC']],
-      limit: 10,
-      raw: true
-    });
+      { $match: { totalSpent: { $gt: mongoose.Types.Decimal128.fromString('0') } } },
+      {
+        $lookup: {
+          from: User.collection.name,
+          localField: '_id',
+          foreignField: '_id',
+          as: 'user'
+        }
+      },
+      { $unwind: '$user' },
+      { $sort: { totalSpent: -1, 'user.name': 1 } },
+      { $limit: 10 },
+      {
+        $project: {
+          _id: 0,
+          name: '$user.name',
+          totalSpent: { $toDouble: '$totalSpent' }
+        }
+      }
+    ]);
 
     return res.json({
-      leaderboard: leaders.map((user, index) => ({
+      leaderboard: leaders.map((leader, index) => ({
         rank: index + 1,
-        name: user.name,
-        totalSpent: Number(user.totalExpenses)
+        name: leader.name,
+        totalSpent: leader.totalSpent
       }))
     });
   } catch (error) {

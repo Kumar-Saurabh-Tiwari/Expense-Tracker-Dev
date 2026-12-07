@@ -15,11 +15,7 @@ const logger = require('./src/config/logger');
 const required = [
   'SESSION_SECRET',
   'PORT',
-  'DB_HOST',
-  'DB_PORT',
-  'DB_USER',
-  'DB_PASSWORD',
-  'DB_NAME',
+  'MONGODB_URI',
   'APP_URL',
   'PREMIUM_AMOUNT',
   'PREMIUM_CURRENCY',
@@ -70,12 +66,6 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   logger.error('PORT must be an integer between 1 and 65535.');
   throw new Error('PORT must be an integer between 1 and 65535.');
 }
-const databasePort = Number(process.env.DB_PORT);
-if (!Number.isInteger(databasePort) || databasePort < 1 || databasePort > 65535) {
-  logger.error('DB_PORT must be an integer between 1 and 65535.');
-  throw new Error('DB_PORT must be an integer between 1 and 65535.');
-}
-
 const premiumAmount = Number(process.env.PREMIUM_AMOUNT);
 if (!Number.isFinite(premiumAmount) || premiumAmount <= 0 || premiumAmount > 99999999.99) {
   logger.error('PREMIUM_AMOUNT is invalid.');

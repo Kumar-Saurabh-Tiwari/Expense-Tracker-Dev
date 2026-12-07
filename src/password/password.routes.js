@@ -1,6 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
-const { db } = require('../config/database');
+const { User } = require('../models/user');
 const { hashPassword } = require('../auth/password');
 const logger = require('../config/logger');
 
@@ -22,33 +22,23 @@ router.post('/forgotpassword', async (req, res, next) => {
 
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  let connection;
   try {
-    connection = await db.getConnection();
-    await connection.beginTransaction();
-    const [users] = await connection.execute(
-      'SELECT id, email FROM users WHERE email = ? LIMIT 1 FOR UPDATE',
-      [email]
-    );
+    const user = await User.findOneAndUpdate(
+      { email },
+      {
+        $set: {
+          passwordReset: {
+            tokenHash,
+            expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+            createdAt: new Date()
+          }
+        }
+      },
+      { new: true, projection: { email: 1 } }
+    ).lean();
 
-    if (users.length > 0) {
-      await connection.execute(
-        'DELETE FROM password_reset_tokens WHERE user_id = ?',
-        [users[0].id]
-      );
-      await connection.execute(
-        `INSERT INTO password_reset_tokens (token_hash, user_id, expires_at)
-         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR))`,
-        [tokenHash, users[0].id]
-      );
-    }
-    await connection.commit();
-    connection.release();
-    connection = null;
-
-    if (users.length > 0) {
+    if (user) {
       const senderName = process.env.BREVO_SENDER_NAME;
-
       const resetUrl = new URL('/auth/reset-password.html', process.env.APP_URL);
       resetUrl.searchParams.set('token', token);
       const response = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -60,7 +50,7 @@ router.post('/forgotpassword', async (req, res, next) => {
         },
         body: JSON.stringify({
           sender: { name: senderName, email: senderEmail },
-          to: [{ email: users[0].email }],
+          to: [{ email: user.email }],
           subject: 'Reset your Expense Tracker password',
           textContent: `Use this one-time link to reset your password within one hour: ${resetUrl.toString()}\n\nIf you did not request a password reset, you can ignore this email.`
         }),
@@ -78,8 +68,6 @@ router.post('/forgotpassword', async (req, res, next) => {
     });
   } catch (error) {
     return next(error);
-  } finally {
-    if (connection) connection.release();
   }
 });
 
@@ -94,37 +82,26 @@ router.post('/resetpassword', async (req, res, next) => {
   }
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  let connection;
   try {
     const passwordHash = await hashPassword(password);
-    connection = await db.getConnection();
-    await connection.beginTransaction();
-    const [tokens] = await connection.execute(
-      `SELECT user_id FROM password_reset_tokens
-       WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP()
-       LIMIT 1 FOR UPDATE`,
-      [tokenHash]
-    );
-    if (tokens.length === 0) {
-      await connection.rollback();
+    const user = await User.findOneAndUpdate(
+      {
+        'passwordReset.tokenHash': tokenHash,
+        'passwordReset.expiresAt': { $gt: new Date() }
+      },
+      {
+        $set: { passwordHash },
+        $unset: { passwordReset: 1 }
+      },
+      { new: true, projection: { _id: 1 } }
+    ).lean();
+
+    if (!user) {
       return res.status(400).json({ message: 'This password reset link is invalid or expired.' });
     }
-
-    await connection.execute(
-      'UPDATE users SET password_hash = ? WHERE id = ?',
-      [passwordHash, tokens[0].user_id]
-    );
-    await connection.execute(
-      'DELETE FROM password_reset_tokens WHERE user_id = ?',
-      [tokens[0].user_id]
-    );
-    await connection.commit();
     return res.json({ message: 'Password reset successfully. You can now log in.' });
   } catch (error) {
-    if (connection) await connection.rollback();
     return next(error);
-  } finally {
-    if (connection) connection.release();
   }
 });
 

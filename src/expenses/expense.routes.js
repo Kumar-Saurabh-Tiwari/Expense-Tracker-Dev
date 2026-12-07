@@ -1,10 +1,23 @@
 const express = require('express');
-const { db } = require('../config/database');
+const mongoose = require('mongoose');
+const { User } = require('../models/user');
+const { Expense } = require('../models/expense');
 const { requireLogin } = require('../auth/auth.middleware');
 const { suggestCategory, createSpendingInsight } = require('../gemini-setup/gemini-ai');
 
 const router = express.Router();
 const categories = ['Food', 'Petrol', 'Salary', 'Transport', 'Shopping', 'Bills', 'Other'];
+
+function serializeExpense(expense) {
+  return {
+    id: expense.id,
+    amount: expense.amount.toString(),
+    description: expense.description,
+    category: expense.category,
+    note: expense.note,
+    created_at: expense.createdAt.toISOString()
+  };
+}
 
 router.use(requireLogin);
 
@@ -29,14 +42,31 @@ router.post('/suggest-category', async (req, res, next) => {
 
 router.get('/insight', async (req, res, next) => {
   try {
-    const [categoryTotals] = await db.execute(
-      `SELECT category, SUM(amount) AS total, COUNT(*) AS count
-       FROM expenses
-       WHERE user_id = ? AND created_at >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 30 DAY)
-       GROUP BY category
-       ORDER BY total DESC`,
-      [req.session.user.id]
-    );
+    const categoryTotals = await Expense.aggregate([
+      {
+        $match: {
+          userId: new mongoose.Types.ObjectId(req.session.user.id),
+          createdAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }
+        }
+      },
+      {
+        $group: {
+          _id: '$category',
+          total: { $sum: '$amount' },
+          count: { $sum: 1 }
+        }
+      },
+      { $sort: { total: -1 } },
+      {
+        $project: {
+          _id: 0,
+          category: '$_id',
+          total: { $toDouble: '$total' },
+          count: 1
+        }
+      }
+    ]);
+
     if (categoryTotals.length === 0) {
       return res.json({ insight: 'Add a few expenses and I can share a spending insight.' });
     }
@@ -55,14 +85,15 @@ router.get('/insight', async (req, res, next) => {
 
 router.get('/', async (req, res, next) => {
   try {
-    const [expenses] = await db.execute(
-      `SELECT id, amount, description, category, note, created_at
-       FROM expenses
-       WHERE user_id = ?
-       ORDER BY created_at DESC, id DESC`,
-      [req.session.user.id]
-    );
-    return res.json({ expenses });
+    const expenses = await Expense.find({ userId: req.session.user.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+    return res.json({
+      expenses: expenses.map((expense) => serializeExpense({
+        ...expense,
+        id: expense._id.toString()
+      }))
+    });
   } catch (error) {
     return next(error);
   }
@@ -91,84 +122,37 @@ router.post('/', async (req, res, next) => {
     return res.status(400).json({ message: 'Choose a valid expense category.' });
   }
 
-  let connection;
   try {
-    connection = await db.getConnection();
-    await connection.beginTransaction();
-    const [users] = await connection.execute(
-      'SELECT id FROM users WHERE id = ? FOR UPDATE',
-      [req.session.user.id]
-    );
-    if (users.length === 0) {
-      await connection.rollback();
-      return res.status(401).json({ message: 'Please log in again.' });
-    }
-    const [result] = await connection.execute(
-      `INSERT INTO expenses (user_id, amount, description, category, note)
-       VALUES (?, ?, ?, ?, ?)`,
-      [req.session.user.id, amount, description, category, note || null]
-    );
-    await connection.execute(
-      'UPDATE users SET total_expenses = total_expenses + ? WHERE id = ?',
-      [amount, req.session.user.id]
-    );
-    const [expenses] = await connection.execute(
-      `SELECT id, amount, description, category, note, created_at
-       FROM expenses
-       WHERE id = ? AND user_id = ?`,
-      [result.insertId, req.session.user.id]
-    );
-    await connection.commit();
-    return res.status(201).json({ expense: expenses[0] });
+    const userExists = await User.exists({ _id: req.session.user.id });
+    if (!userExists) return res.status(401).json({ message: 'Please log in again.' });
+
+    const expense = await Expense.create({
+      userId: req.session.user.id,
+      amount: mongoose.Types.Decimal128.fromString(amount),
+      description,
+      category,
+      note: note || null
+    });
+    return res.status(201).json({ expense: serializeExpense(expense) });
   } catch (error) {
-    if (connection) await connection.rollback();
     return next(error);
-  } finally {
-    if (connection) connection.release();
   }
 });
 
 router.delete('/:id', async (req, res, next) => {
-  const id = Number(req.params.id);
-  if (!Number.isSafeInteger(id) || id < 1) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
     return res.status(400).json({ message: 'Invalid expense.' });
   }
 
-  let connection;
   try {
-    connection = await db.getConnection();
-    await connection.beginTransaction();
-    const [users] = await connection.execute(
-      'SELECT id FROM users WHERE id = ? FOR UPDATE',
-      [req.session.user.id]
-    );
-    if (users.length === 0) {
-      await connection.rollback();
-      return res.status(401).json({ message: 'Please log in again.' });
-    }
-    const [expenses] = await connection.execute(
-      'SELECT amount FROM expenses WHERE id = ? AND user_id = ? FOR UPDATE',
-      [id, req.session.user.id]
-    );
-    if (expenses.length === 0) {
-      await connection.rollback();
-      return res.status(404).json({ message: 'Expense not found.' });
-    }
-    await connection.execute(
-      'DELETE FROM expenses WHERE id = ? AND user_id = ?',
-      [id, req.session.user.id]
-    );
-    await connection.execute(
-      'UPDATE users SET total_expenses = total_expenses - ? WHERE id = ?',
-      [expenses[0].amount, req.session.user.id]
-    );
-    await connection.commit();
+    const expense = await Expense.findOneAndDelete({
+      _id: req.params.id,
+      userId: req.session.user.id
+    });
+    if (!expense) return res.status(404).json({ message: 'Expense not found.' });
     return res.sendStatus(204);
   } catch (error) {
-    if (connection) await connection.rollback();
     return next(error);
-  } finally {
-    if (connection) connection.release();
   }
 });
 

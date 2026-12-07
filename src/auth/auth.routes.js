@@ -1,5 +1,5 @@
 const express = require('express');
-const { db } = require('../config/database');
+const { User } = require('../models/user');
 const { hashPassword, checkPassword } = require('./password');
 
 const router = express.Router();
@@ -15,25 +15,19 @@ router.post('/register', async (req, res, next) => {
     return res.status(400).json({ message: 'Enter your name, a valid email, and a password of 8-72 characters.' });
   }
 
-  let connection;
   try {
-    connection = await db.getConnection();
-    await connection.beginTransaction();
-    const [result] = await connection.execute(
-      'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
-      [name, email, await hashPassword(password)]
-    );
-    await connection.commit();
-    req.session.user = { id: result.insertId, name, email };
+    const user = await User.create({
+      name,
+      email,
+      passwordHash: await hashPassword(password)
+    });
+    req.session.user = { id: user.id, name, email };
     return res.status(201).json({ user: req.session.user });
   } catch (error) {
-    if (connection) await connection.rollback();
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error.code === 11000 && error.keyPattern?.email) {
       return res.status(409).json({ message: 'User already exists' });
     }
     return next(error);
-  } finally {
-    if (connection) connection.release();
   }
 });
 
@@ -45,16 +39,12 @@ router.post('/login', async (req, res, next) => {
   if (!email || !password) return res.status(400).json({ message: 'Enter your email and password.' });
 
   try {
-    const [users] = await db.execute(
-      'SELECT id, name, email, password_hash FROM users WHERE email = ? LIMIT 1',
-      [email]
-    );
-    const user = users[0];
+    const user = await User.findOne({ email }).select('name email passwordHash');
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    if (!(await checkPassword(password, user.password_hash))) {
+    if (!(await checkPassword(password, user.passwordHash))) {
       return res.status(401).json({ message: 'User not authorized' });
     }
 
