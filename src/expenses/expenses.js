@@ -11,6 +11,7 @@ const premiumForm = document.querySelector('#premium-form');
 const premiumButton = document.querySelector('#premium-button');
 const premiumMessage = document.querySelector('#premium-message');
 const premiumBanner = document.querySelector('#premium-banner');
+const profileMembership = document.querySelector('#profile-membership');
 const leaderboardSection = document.querySelector('#leaderboard-section');
 const leaderboardMessage = document.querySelector('#leaderboard-message');
 const leaderboardTable = document.querySelector('#leaderboard-table');
@@ -451,9 +452,12 @@ async function loadPremiumStatus() {
     isPremiumUser = true;
     renderReport();
     premiumBanner.classList.remove('d-none');
+    profileMembership.textContent = 'Premium membership active';
+    profileMembership.classList.add('profile-membership-active');
     leaderboardSection.classList.remove('d-none');
     leaderboardMessage.textContent = 'Loading leaderboard...';
-    premiumButton.textContent = 'Premium membership active';
+    premiumButton.textContent = 'Premium active';
+    premiumButton.classList.add('profile-premium-active');
     premiumButton.disabled = true;
     premiumButton.removeAttribute('data-bs-toggle');
     premiumButton.removeAttribute('data-bs-target');
@@ -466,7 +470,11 @@ async function loadPremiumStatus() {
     isPremiumUser = false;
     renderReport();
     premiumBanner.classList.add('d-none');
+    profileMembership.textContent = 'Free membership';
+    profileMembership.classList.remove('profile-membership-active');
     leaderboardSection.classList.add('d-none');
+    premiumButton.textContent = 'Upgrade to premium';
+    premiumButton.classList.remove('profile-premium-active');
     premiumButton.disabled = false;
   }
 }
@@ -601,6 +609,8 @@ async function initializeApp() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.message || 'Could not load your account.');
   document.querySelector('#user-name').textContent = result.user.name;
+  document.querySelector('#profile-avatar').textContent =
+    result.user.name.trim().charAt(0).toUpperCase() || 'U';
 
   const params = new URLSearchParams(window.location.search);
   const orderId = params.get('payment_order_id');

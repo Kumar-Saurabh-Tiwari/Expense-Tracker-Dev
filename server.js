@@ -140,12 +140,16 @@ app.use((error, req, res, next) => {
 });
 
 async function start() {
-  await initializeDatabase();
+  try {
+    await initializeDatabase();
 
-  app.listen(port, () => logger.info('Expense Tracker started', {
-    port,
-    environment: process.env.NODE_ENV || 'development'
-  }));
+    app.listen(port, () => logger.info('Expense Tracker started', {
+      port,
+      environment: process.env.NODE_ENV || 'development'
+    }));
+  } catch (err) {
+    console.log(err);
+  }
 }
 
 start().catch((error) => {
